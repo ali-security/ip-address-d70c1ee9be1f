@@ -993,6 +993,11 @@ export class Address6 {
    * @returns {boolean}
    */
   isLinkLocal(): boolean {
+    const embedded = this.embeddedIPv4();
+    if (embedded) {
+      return embedded.isInSubnet(new Address4('169.254.0.0/16'));
+    }
+
     // Zeroes are required, i.e. we can't check isInSubnet with 'fe80::/10'
     if (
       this.getBitsBase2(0, 64) ===
@@ -1011,6 +1016,11 @@ export class Address6 {
    * @returns {boolean}
    */
   isMulticast(): boolean {
+    const embedded = this.embeddedIPv4();
+    if (embedded) {
+      return embedded.isMulticast();
+    }
+
     return this.getType() === 'Multicast';
   }
 
@@ -1022,6 +1032,35 @@ export class Address6 {
    */
   is4(): boolean {
     return this.v4;
+  }
+
+  /**
+   * If this address embeds a routable IPv4 address — i.e. it is IPv4-mapped
+   * (`::ffff:0:0/96`) or sits in the NAT64 well-known prefix (`64:ff9b::/96`,
+   * [RFC 6052](https://datatracker.ietf.org/doc/html/rfc6052)) — return that
+   * embedded address as an {@link Address4}; otherwise return null.
+   *
+   * The special-property checks (`isLoopback`, `isLinkLocal`, `isMulticast`)
+   * call this first and delegate to the embedded {@link Address4} when present,
+   * so a literal such as `::ffff:127.0.0.1` is classified by what it actually
+   * reaches (loopback) rather than by its IPv6 wrapper (which `getType()`
+   * reports as IPv4-mapped). This matters wherever the checks back a
+   * trust-boundary decision (e.g. an SSRF allow/deny filter): without
+   * normalization, `::ffff:127.0.0.1`, `::ffff:169.254.169.254`,
+   * `64:ff9b::7f00:1`, etc. would all read as non-internal.
+   * @memberof Address6
+   * @instance
+   * @returns {Address4 | null}
+   */
+  embeddedIPv4(): Address4 | null {
+    if (
+      this.isInSubnet(new Address6('::ffff:0:0/96')) ||
+      this.isInSubnet(new Address6('64:ff9b::/96'))
+    ) {
+      return this.to4();
+    }
+
+    return null;
   }
 
   /**
@@ -1051,6 +1090,11 @@ export class Address6 {
    * @returns {boolean}
    */
   isLoopback(): boolean {
+    const embedded = this.embeddedIPv4();
+    if (embedded) {
+      return embedded.isInSubnet(new Address4('127.0.0.0/8'));
+    }
+
     return this.getType() === 'Loopback';
   }
   // #endregion

@@ -1,4 +1,5 @@
 import * as chai from 'chai';
+import { Address4 } from '../src/ipv4';
 import { Address6 } from '../src/ipv6';
 import { v6 } from '../src/ip-address';
 import { AddressError } from '../src/address-error';
@@ -792,6 +793,150 @@ describe('v6', () => {
           should.equal(Address6.isValid(notation), true, notation);
         },
       );
+    });
+  });
+
+  // Regression tests for GHSA-22jq-vg5j-6vgg: IPv4-mapped (`::ffff:0:0/96`) and
+  // NAT64 well-known (`64:ff9b::/96`) addresses must be classified by the IPv4
+  // address they embed, not by their IPv6 wrapper. Before the fix every literal
+  // below read as "Global unicast" / non-internal, bypassing any guard built on
+  // these checks.
+  describe('embedded-IPv4 classification (GHSA-22jq-vg5j-6vgg)', () => {
+    describe('embeddedIPv4', () => {
+      it('returns the embedded address for IPv4-mapped and NAT64 well-known', () => {
+        const cases: [string, string][] = [
+          ['::ffff:127.0.0.1', '127.0.0.1'],
+          ['::ffff:7f00:1', '127.0.0.1'],
+          ['::ffff:10.0.0.1', '10.0.0.1'],
+          ['::ffff:169.254.169.254', '169.254.169.254'],
+          ['::ffff:a9fe:a9fe', '169.254.169.254'],
+          ['64:ff9b::7f00:1', '127.0.0.1'],
+          ['64:ff9b::a9fe:a9fe', '169.254.169.254'],
+        ];
+
+        cases.forEach(([notation, expected]) => {
+          const embedded = new Address6(notation).embeddedIPv4();
+          should.exist(embedded);
+          should.equal((embedded as Address4).correctForm(), expected);
+        });
+      });
+
+      it('returns null for addresses that embed no routable IPv4 address', () => {
+        notationsToAddresseses([
+          '::1',
+          '::',
+          '2001:db8::1',
+          'fe80::1',
+          'fc00::1',
+          'ff02::1',
+          '64:ff9b:1::1',
+        ]).forEach((topic) => {
+          should.equal(topic.embeddedIPv4(), null);
+        });
+      });
+    });
+
+    describe('isLoopback', () => {
+      it('detects mapped/NAT64 loopback', () => {
+        notationsToAddresseses([
+          '::ffff:127.0.0.1',
+          '::ffff:7f00:1',
+          '::ffff:127.255.255.254',
+          '64:ff9b::7f00:1',
+        ]).forEach((topic) => {
+          should.equal(topic.isLoopback(), true);
+        });
+      });
+
+      it('still reports ::1 and rejects mapped public addresses', () => {
+        should.equal(new Address6('::1').isLoopback(), true);
+        should.equal(new Address6('::ffff:8.8.8.8').isLoopback(), false);
+      });
+    });
+
+    describe('isLinkLocal', () => {
+      it('detects mapped/NAT64 cloud-metadata link-local', () => {
+        notationsToAddresseses([
+          '::ffff:169.254.169.254',
+          '::ffff:a9fe:a9fe',
+          '64:ff9b::a9fe:a9fe',
+        ]).forEach((topic) => {
+          should.equal(topic.isLinkLocal(), true);
+        });
+      });
+
+      it('still reports native fe80::/10 and rejects mapped public addresses', () => {
+        should.equal(new Address6('fe80::1').isLinkLocal(), true);
+        should.equal(new Address6('::ffff:8.8.8.8').isLinkLocal(), false);
+      });
+    });
+
+    describe('isMulticast', () => {
+      it('detects mapped IPv4 multicast and rejects mapped unicast', () => {
+        should.equal(new Address6('::ffff:224.0.0.1').isMulticast(), true);
+        should.equal(new Address6('::ffff:8.8.8.8').isMulticast(), false);
+      });
+    });
+
+    describe('getType', () => {
+      it('labels IPv4-mapped addresses', () => {
+        should.equal(new Address6('::ffff:127.0.0.1').getType(), 'IPv4-mapped');
+        should.equal(new Address6('::ffff:8.8.8.8').getType(), 'IPv4-mapped');
+      });
+    });
+
+    it('a README-style SSRF guard blocks every mapped/NAT64 internal target', () => {
+      // Mirrors the guard from the advisory PoC. Ranges without a dedicated
+      // Address6 classifier (RFC 1918 private, CGNAT, unspecified, broadcast)
+      // are checked against the embedded IPv4 address.
+      const internal4 = [
+        '10.0.0.0/8',
+        '172.16.0.0/12',
+        '192.168.0.0/16',
+        '100.64.0.0/10',
+        '0.0.0.0/32',
+        '255.255.255.255/32',
+      ].map((subnet) => new Address4(subnet));
+
+      function isBlocked(host: string): boolean {
+        let address: Address6;
+
+        try {
+          address = new Address6(host);
+        } catch {
+          return false;
+        }
+
+        if (address.isLoopback() || address.isLinkLocal() || address.isMulticast()) {
+          return true;
+        }
+
+        const embedded = address.embeddedIPv4();
+
+        return embedded !== null && internal4.some((subnet) => embedded.isInSubnet(subnet));
+      }
+
+      [
+        '::ffff:127.0.0.1',
+        '::ffff:7f00:1',
+        '::ffff:10.0.0.1',
+        '::ffff:172.16.5.5',
+        '::ffff:192.168.1.1',
+        '::ffff:169.254.169.254',
+        '::ffff:a9fe:a9fe',
+        '::ffff:100.64.0.1',
+        '::ffff:0.0.0.0',
+        '::ffff:255.255.255.255',
+        '64:ff9b::7f00:1',
+        '64:ff9b::a9fe:a9fe',
+      ].forEach((host) => {
+        should.equal(isBlocked(host), true, `expected ${host} to be blocked`);
+      });
+
+      // Genuinely public hosts still pass through.
+      ['::ffff:8.8.8.8', '2001:4860:4860::8888'].forEach((host) => {
+        should.equal(isBlocked(host), false, `expected ${host} to be allowed`);
+      });
     });
   });
 });
