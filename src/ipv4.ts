@@ -362,13 +362,23 @@ export class Address4 {
   isInSubnet = common.isInSubnet;
 
   /**
+   * Returns true if this address's host bits fall inside the given subnet,
+   * ignoring this address's own subnet mask. See
+   * {@link common.isHostInSubnet}.
+   * @memberof Address4
+   * @instance
+   * @returns {boolean}
+   */
+  isHostInSubnet = common.isHostInSubnet;
+
+  /**
    * Returns true if the given address is a multicast address
    * @memberof Address4
    * @instance
    * @returns {boolean}
    */
   isMulticast(): boolean {
-    return this.isInSubnet(new Address4('224.0.0.0/4'));
+    return this.isHostInSubnet(new Address4('224.0.0.0/4'));
   }
 
   /**

@@ -438,7 +438,7 @@ export class Address6 {
    */
   getType(): string {
     for (const subnet of Object.keys(constants6.TYPES)) {
-      if (this.isInSubnet(new Address6(subnet))) {
+      if (this.isHostInSubnet(new Address6(subnet))) {
         return constants6.TYPES[subnet] as string;
       }
     }
@@ -969,6 +969,16 @@ export class Address6 {
   isInSubnet = common.isInSubnet;
 
   /**
+   * Returns true if this address's host bits fall inside the given subnet,
+   * ignoring this address's own subnet mask. See
+   * {@link common.isHostInSubnet}.
+   * @memberof Address6
+   * @instance
+   * @returns {boolean}
+   */
+  isHostInSubnet = common.isHostInSubnet;
+
+  /**
    * Returns true if the address is correct, false otherwise
    * @memberof Address6
    * @instance
@@ -995,10 +1005,10 @@ export class Address6 {
   isLinkLocal(): boolean {
     const embedded = this.embeddedIPv4();
     if (embedded) {
-      return embedded.isInSubnet(new Address4('169.254.0.0/16'));
+      return embedded.isHostInSubnet(new Address4('169.254.0.0/16'));
     }
 
-    // Zeroes are required, i.e. we can't check isInSubnet with 'fe80::/10'
+    // Zeroes are required, i.e. we can't check isHostInSubnet with 'fe80::/10'
     if (
       this.getBitsBase2(0, 64) ===
       '1111111010000000000000000000000000000000000000000000000000000000'
@@ -1054,8 +1064,8 @@ export class Address6 {
    */
   embeddedIPv4(): Address4 | null {
     if (
-      this.isInSubnet(new Address6('::ffff:0:0/96')) ||
-      this.isInSubnet(new Address6('64:ff9b::/96'))
+      this.isHostInSubnet(new Address6('::ffff:0:0/96')) ||
+      this.isHostInSubnet(new Address6('64:ff9b::/96'))
     ) {
       return this.to4();
     }
@@ -1070,7 +1080,7 @@ export class Address6 {
    * @returns {boolean}
    */
   isTeredo(): boolean {
-    return this.isInSubnet(new Address6('2001::/32'));
+    return this.isHostInSubnet(new Address6('2001::/32'));
   }
 
   /**
@@ -1080,7 +1090,7 @@ export class Address6 {
    * @returns {boolean}
    */
   is6to4(): boolean {
-    return this.isInSubnet(new Address6('2002::/16'));
+    return this.isHostInSubnet(new Address6('2002::/16'));
   }
 
   /**
@@ -1092,7 +1102,7 @@ export class Address6 {
   isLoopback(): boolean {
     const embedded = this.embeddedIPv4();
     if (embedded) {
-      return embedded.isInSubnet(new Address4('127.0.0.0/8'));
+      return embedded.isHostInSubnet(new Address4('127.0.0.0/8'));
     }
 
     return this.getType() === 'Loopback';
